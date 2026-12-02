@@ -26,8 +26,6 @@
 import powerbi from "powerbi-visuals-api";
 import ISelectionId = powerbi.visuals.ISelectionId;
 import VisualTooltipDataItem = powerbi.extensibility.VisualTooltipDataItem;
-import GroupFormattingModelReference = powerbi.visuals.GroupFormattingModelReference;
-import FormattingId = powerbi.visuals.FormattingId;
 
 // Chart utils
 import {legendInterfaces} from "powerbi-visuals-utils-chartutils";
@@ -37,19 +35,18 @@ import LegendData = legendInterfaces.LegendData;
 import {valueFormatter} from "powerbi-visuals-utils-formattingutils";
 import IValueFormatter = valueFormatter.IValueFormatter;
 
-// Interactivity utils
-import { interactivitySelectionService as interactivityService } from "powerbi-visuals-utils-interactivityutils";
-import SelectableDataPoint = interactivityService.SelectableDataPoint;
-
 // Tooltips utils
 import {TooltipEnabledDataPoint} from "powerbi-visuals-utils-tooltiputils";
 
 // d3
 import { Arc as d3Arc, DefaultArcObject as d3DefaultArcObject} from "d3-shape";
 
-export interface RadarChartDatapoint extends SelectableDataPoint, TooltipEnabledDataPoint {
+export interface RadarChartDatapoint extends TooltipEnabledDataPoint {
     x: number;
     y: number;
+    identity: ISelectionId;
+    selected: boolean;
+    label: RadarChartLabel;
     y0?: number;
     color?: string;
     value?: number;
@@ -89,6 +86,7 @@ export interface RadarChartLabel extends d3Arc<any, d3DefaultArcObject> {
     isLabelHasConflict?: boolean;
     outsidePlacement?: number;
     hide?: boolean;
+    color?: string;
 }
 
 export interface RadarChartLabelsData {
@@ -109,36 +107,4 @@ export interface RadarChartCircularSegment {
     y1: number;
     x2: number;
     y2: number;
-}
-
-export interface IFontReference extends GroupFormattingModelReference {
-    fontFamily?: FormattingId;
-    bold?: FormattingId;
-    italic?: FormattingId;
-    underline?: FormattingId;
-    fontSize?: FormattingId;
-    color?: FormattingId;
-}
-
-export interface ILegendReference extends IFontReference {
-    show?: FormattingId;
-    showTitle?: FormattingId;
-    position?: FormattingId;
-    titleText?: FormattingId;
-}
-
-export interface ILabelsReference extends IFontReference {
-    show?: FormattingId;
-}
-
-export interface IDataPointReference extends GroupFormattingModelReference {
-    fill?: FormattingId;
-}
-
-export interface IDisplayReference extends GroupFormattingModelReference {
-    axisBeginning?: FormattingId;
-}
-
-export interface ILineReference extends GroupFormattingModelReference {
-    show?: FormattingId;
 }
