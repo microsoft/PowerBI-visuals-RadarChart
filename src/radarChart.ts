@@ -43,6 +43,7 @@ d3Select.prototype.transition = d3Transition;
 // powerbi
 import IDataViewObject = powerbi.DataViewObject;
 import PrimitiveValue = powerbi.PrimitiveValue;
+import VisualUpdateType = powerbi.VisualUpdateType;
 import IViewport = powerbi.IViewport;
 import DataViewObjectPropertyIdentifier = powerbi.DataViewObjectPropertyIdentifier;
 import DataView = powerbi.DataView;
@@ -54,7 +55,6 @@ import DataViewMetadataColumn = powerbi.DataViewMetadataColumn;
 // powerbi.extensibility
 import IColorPalette = powerbi.extensibility.IColorPalette;
 import IVisual = powerbi.extensibility.IVisual;
-import ISelectionId = powerbi.extensibility.ISelectionId;
 import VisualConstructorOptions = powerbi.extensibility.visual.VisualConstructorOptions;
 import VisualUpdateOptions = powerbi.extensibility.visual.VisualUpdateOptions;
 import IVisualHost = powerbi.extensibility.visual.IVisualHost;
@@ -62,6 +62,10 @@ import VisualTooltipDataItem = powerbi.extensibility.VisualTooltipDataItem;
 import ILocalizationManager = powerbi.extensibility.ILocalizationManager;
 import IVisualEventService = powerbi.extensibility.IVisualEventService;
 import IPoint = powerbi.extensibility.IPoint;
+import ISelectionManager = powerbi.extensibility.ISelectionManager;
+
+//powerbi.visuals
+import ISelectionId = powerbi.visuals.ISelectionId;
 
 // Svg utils
 import * as SvgUtils from "powerbi-visuals-utils-svgutils";
@@ -78,25 +82,10 @@ import IValueFormatter = FormattingUtils.valueFormatter.IValueFormatter;
 import textMeasurementService = FormattingUtils.textMeasurementService;
 
 // On object
-import { HtmlSubSelectableClass, HtmlSubSelectionHelper, SubSelectableDisplayNameAttribute, SubSelectableObjectNameAttribute, SubSelectableDirectEdit as SubSelectableDirectEditAttr, SubSelectableTypeAttribute } from "powerbi-visuals-utils-onobjectutils";
+import { HtmlSubSelectableClass, SubSelectableDisplayNameAttribute, SubSelectableObjectNameAttribute, SubSelectableDirectEdit as SubSelectableDirectEditAttr, SubSelectableTypeAttribute } from "powerbi-visuals-utils-onobjectutils";
 import CustomVisualSubSelection = powerbi.visuals.CustomVisualSubSelection;
-import SubSelectionStyles = powerbi.visuals.SubSelectionStyles;
-import VisualShortcutType = powerbi.visuals.VisualShortcutType;
-import VisualSubSelectionShortcuts = powerbi.visuals.VisualSubSelectionShortcuts;
-import SubSelectionStylesType = powerbi.visuals.SubSelectionStylesType;
-
-// Interactivity utils
-import {
-    interactivityBaseService,
-    interactivitySelectionService as interactivityService
-} from "powerbi-visuals-utils-interactivityutils";
-
-import SelectableDataPoint = interactivityService.SelectableDataPoint;
-import IInteractiveBehavior = interactivityBaseService.IInteractiveBehavior;
-import IInteractivityServiceCommon = interactivityBaseService.IInteractivityService;
-import createInteractivityService = interactivityService.createInteractivitySelectionService;
-
-type IInteractivityService = IInteractivityServiceCommon<SelectableDataPoint>;
+import SubSelectionRegionOutlineFragment = powerbi.visuals.SubSelectionRegionOutlineFragment;
+import SubSelectionOutlineType = powerbi.visuals.SubSelectionOutlineType;
 
 // Type utils
 import { pixelConverter as PixelConverter } from "powerbi-visuals-utils-typeutils";
@@ -123,12 +112,13 @@ import LegendDataModule = ChartUtils.legendData;
 import createLegend = ChartUtils.legend.createLegend;
 import LegendPosition = ChartUtils.legendInterfaces.LegendPosition;
 import OutsidePlacement = ChartUtils.dataLabelInterfaces.OutsidePlacement;
-import OpacityLegendBehavior = ChartUtils.OpacityLegendBehavior;
 import { RadarChartWebBehavior, RadarChartBehaviorOptions } from "./radarChartWebBehavior";
 import { RadarChartSeries, RadarChartCircularSegment, RadarChartLabel, RadarChartDatapoint, IRadarChartData, RadarChartLabelsData } from "./radarChartDataInterfaces";
-import { LabelsSettingsCard, RadarChartObjectNames, RadarChartSettingsModel, TitleEdit, dataPointReferences, displayReferences, labelsReferences, legendReferences, linesReferences } from "./settings";
+import { LabelsSettingsCard, RadarChartObjectNames, RadarChartSettingsModel, xAxisLabelsSettings} from "./settings";
+import { RadarOnObjectService } from "./onObject/RadarOnObjectService";
 import * as RadarChartUtils from "./radarChartUtils";
 import * as TooltipBuilder from "./tooltipBuilder";
+import { visualTitleEditSubSelection } from "./onObject/references";
 
 export class RadarChart implements IVisual {
     private static VisualClassName: string = "radarChart";
@@ -137,11 +127,14 @@ export class RadarChart implements IVisual {
     private static AxisSelector: ClassAndSelector = CreateClassAndSelector("axis");
     private static AxisNodeSelector: ClassAndSelector = CreateClassAndSelector("axisNode");
     private static AxisLabelSelector: ClassAndSelector = CreateClassAndSelector("axisLabel");
+    private static YAxisLabelsSelector: ClassAndSelector = CreateClassAndSelector("yAxisLabels");
+    private static YAxisLabelSelector: ClassAndSelector = CreateClassAndSelector("yAxisLabel");
     private static ChartSelector: ClassAndSelector = CreateClassAndSelector("chart");
     private static ChartNodeSelector: ClassAndSelector = CreateClassAndSelector("chartNode");
     private static ChartAreaSelector: ClassAndSelector = CreateClassAndSelector("chartArea");
     private static ChartPolygonSelector: ClassAndSelector = CreateClassAndSelector("chartPolygon");
     private static ChartDotSelector: ClassAndSelector = CreateClassAndSelector("chartDot");
+    private static DotGroupSelector: ClassAndSelector = CreateClassAndSelector("dotGroup");
     private static LabelGraphicsContextSelector: ClassAndSelector = CreateClassAndSelector("labelGraphicsContext");
     private static AxisLabelLinkLongLineSelector: ClassAndSelector = CreateClassAndSelector("axisLongLabelLink");
     private static AxisLabelLinkShortLineSelector: ClassAndSelector = CreateClassAndSelector("axisShortLabelLink");
@@ -183,22 +176,28 @@ export class RadarChart implements IVisual {
     private static SegmentLevels: number = 5;
     private static SegmentFactor: number = .9;
     private static Radians: number = 2 * Math.PI;
-    private static Scale: number = 0.8;
+    private static ScaleFactorMax: number = 1;
+    private static ScaleFactorMin: number = 0.8;
 
     private static LabelPositionFactor: number = 1.38;
     private static LabelLinkBeginPositionFactor: number = 1.04;
+    private static LabelLinkMultiplierFactor: number = 0.76;
 
     private static AreaFillOpacity: number = 0.6;
 
     private static AxesLabelsFontFamily: string = "sans-serif";
 
     private static TextAnchorStart: string = "start";
+    private static TextAnchorMiddle: string = "middle";
     private static TextAnchorEnd: string = "end";
 
     private static LabelXOffset: number = 0;
     private static LabelYOffset: number = 1.5;
 
     private static LabelPositionXOffset: number = 9;
+
+    private static YLabelPositionXOffset: number = 6;
+    private static YLabelPositionYOffset: number = 12;
 
     private static DotRadius: number = 5;
 
@@ -213,6 +212,7 @@ export class RadarChart implements IVisual {
     private root: Selection<any>;
     private svg: Selection<any>;
     private chart: Selection<any>;
+    private dotsGroupSelection: Selection<RadarChartDatapoint>;
     private legendElement: Selection<any>;
     private legendItems: Selection<any>;
 
@@ -222,8 +222,7 @@ export class RadarChart implements IVisual {
     private viewport: IViewport;
     private viewportAvailable: IViewport;
 
-    private interactivityService: IInteractivityService;
-    private behavior: IInteractiveBehavior;
+    private behavior: RadarChartWebBehavior;
     private visualHost: IVisualHost;
     private localizationManager: ILocalizationManager;
     private events: IVisualEventService;
@@ -237,15 +236,13 @@ export class RadarChart implements IVisual {
 
     private angle: number;
     private radius: number;
+    private scale: number;
 
     public formattingSettings: RadarChartSettingsModel;
     private formattingSettingsService: FormattingSettingsService;
-    private formattingSettingsModel: powerbi.visuals.FormattingModel;
 
-    private subSelectionHelper: HtmlSubSelectionHelper;
-    private formatMode: boolean = false;
-    private visualTitleEditSubSelection = JSON.stringify(TitleEdit);
-    public visualOnObjectFormatting?: powerbi.extensibility.visual.VisualOnObjectFormatting;
+    public visualOnObjectFormatting: RadarOnObjectService;
+    private formatMode: boolean;
 
     private static getLabelsData(dataView: DataView): RadarChartLabelsData {
         if (!dataView
@@ -288,6 +285,7 @@ export class RadarChart implements IVisual {
 
         return labelsData;
     }
+
     private static fakeValue = "fakevalue";
     public static checkAndUpdateAxis(dataView: DataView, values: DataViewValueColumns) {
         if (dataView.categorical.categories[0].values.length <= 2) {// add  2-3 categories to make it looks like a rhomb
@@ -300,13 +298,12 @@ export class RadarChart implements IVisual {
         }
     }
     private static minimumAxisCount: number = 4;
-    // eslint-disable-next-line max-lines-per-function
+
     public static converter(dataView: DataView,
         colorPalette: IColorPalette,
         colorHelper: ColorHelper,
         visualHost: IVisualHost,
-        settings: RadarChartSettingsModel,
-        interactivityService?: IInteractivityService): IRadarChartData {
+        settings: RadarChartSettingsModel): IRadarChartData {
 
         if (!dataView
             || !dataView.categorical
@@ -343,7 +340,10 @@ export class RadarChart implements IVisual {
             dataPoints: [],
             title: settings.legend.title.titleText.value,
             labelColor: settings.legend.text.labelColor.value.value,
-            fontFamily: settings.legend.text.font.fontFamily.value
+            fontFamily: settings.legend.text.font.fontFamily.value,
+            fontWeight: settings.legend.text.font.bold.value ? "bold" : "normal",
+            fontStyle: settings.legend.text.font.italic.value ? "italic" : "normal",
+            textDecoration: settings.legend.text.font.underline.value ? "underline" : "none",
         };
         for (let i: number = 0, iLen: number = values.length; i < iLen; i++) {
             let dataPointFillColor: string,
@@ -404,10 +404,11 @@ export class RadarChart implements IVisual {
                     i);
                 const currCatValue = catDv.categories[0].values[k];
                 const labelFormatString: string = valueFormatter.getFormatStringByColumn(catDv.values[i].source),
-                    fontSizeInPx: string = PixelConverter.fromPoint(settings.labels.font.fontSize.value);
+                    fontSizeInPx: string = PixelConverter.fromPoint(settings.labels.xAxisLabels.font.fontSize.value);
 
                 const notConvertedValue: PrimitiveValue = values[i].values[k],
                     y: number = notConvertedValue === RadarChart.fakeValue ? 0 : (notConvertedValue !== null ? Number(notConvertedValue) : NaN);
+
                 if (!isNaN(y)) {
                     dataPoints.push({
                         x: k,
@@ -420,16 +421,13 @@ export class RadarChart implements IVisual {
                         labelFormatString: labelFormatString,
                         labelFontSize: fontSizeInPx,
                         highlight: hasHighlights && !!(values[0].highlights[k]),
-                        showPoint: currCatValue === " " || notConvertedValue === RadarChart.fakeValue ? false : true
+                        showPoint: currCatValue === " " || notConvertedValue === RadarChart.fakeValue ? false : true,
+                        label: RadarChart.createDataPointLabel(k, y, settings)
                     });
                 }
             }
 
             if (dataPoints.length > 0) {
-                if (interactivityService) {
-                    interactivityService.applySelectionStateToData(dataPoints, hasHighlights);
-                }
-
                 const radarChartSeries: RadarChartSeries = {
                     fill: color,
                     name: displayName,
@@ -447,6 +445,15 @@ export class RadarChart implements IVisual {
             legendData: legendData,
             series: series
         };
+    }
+
+    public static createDataPointLabel(index: number, value: number, settings: RadarChartSettingsModel): RadarChartLabel {
+        const label: RadarChartLabel = d3Arc() as RadarChartLabel;
+        const formatterValue = ((settings.labels.yAxisLabels.displayUnits.value === 0) && (value !== null)) ? value : settings.labels.yAxisLabels.displayUnits.value;
+        const labelTextFormatter = valueFormatter.create({value: formatterValue, precision: settings.labels.yAxisLabels.precision.value});
+        label.text = labelTextFormatter.format(value);
+        label.index = index;
+        return label;
     }
 
     constructor(options: VisualConstructorOptions) {
@@ -471,31 +478,20 @@ export class RadarChart implements IVisual {
         this.localizationManager = this.visualHost.createLocalizationManager();
         this.formattingSettingsService = new FormattingSettingsService(this.localizationManager);
 
-        this.subSelectionHelper = HtmlSubSelectionHelper.createHtmlSubselectionHelper({
-            hostElement: options.element,
-            subSelectionService: options.host.subSelectionService,
-            selectionIdCallback: (e) => this.selectionIdCallback(e),
-            customOutlineCallback: (e) => this.customOutlineCallback(e)
-        });
-
-        this.interactivityService = createInteractivityService(this.visualHost);
-        this.behavior = new RadarChartWebBehavior();
+        const selectionManager: ISelectionManager = this.visualHost.createSelectionManager();
+        this.behavior = new RadarChartWebBehavior(selectionManager, this.colorHelper);
         this.events = options.host.eventService;
 
         this.tooltipServiceWrapper = createTooltipServiceWrapper(
             options.host.tooltipService,
             options.element);
 
-        const interactiveBehavior: IInteractiveBehavior = this.colorHelper.isHighContrast ? new OpacityLegendBehavior() : null;
         this.legend = createLegend(
             element,
-            false,
-            this.interactivityService,
             true,
-            LegendPosition.Top,
-            interactiveBehavior);
+            LegendPosition.Top);
 
-        this.legendElement = this.root.select("g#legendGroup");
+        this.legendElement = this.root.select(".legend");
 
         this.mainGroupElement = this.svg.append("g");
 
@@ -515,11 +511,7 @@ export class RadarChart implements IVisual {
             .append("g")
             .classed(RadarChart.ChartSelector.className, true);
 
-        this.visualOnObjectFormatting = {
-            getSubSelectionStyles: (subSelections) => this.getSubSelectionStyles(subSelections),
-            getSubSelectionShortcuts: (subSelections) => this.getSubSelectionShortcuts(subSelections),
-            getSubSelectables: (filter) => this.getSubSelectables(filter)
-        };
+        this.visualOnObjectFormatting = new RadarOnObjectService(options.element, options.host, this.localizationManager, this.getCustomOutlines.bind(this));
     }
 
     public update(options: VisualUpdateOptions): void {
@@ -540,8 +532,7 @@ export class RadarChart implements IVisual {
             this.colorPalette,
             this.colorHelper,
             this.visualHost,
-            this.formattingSettings,
-            this.interactivityService);
+            this.formattingSettings);
 
         let categories: PrimitiveValue[] = [];
         const series: RadarChartSeries[] = this.radarChartData.series;
@@ -569,7 +560,6 @@ export class RadarChart implements IVisual {
         };
 
         this.formattingSettings.populateDataPointSlice(this.radarChartData.series);
-        this.formattingSettings.setVisibilityOfColorSlices(this.colorHelper);
 
         this.renderLegend();
         this.updateViewport();
@@ -581,7 +571,7 @@ export class RadarChart implements IVisual {
             "transform",
             translate(this.viewport.width / 2, this.viewport.height / 2));
 
-        const labelsFontSize: number = this.formattingSettings.labels.font.fontSize.value;
+        const labelsFontSize: number = this.formattingSettings.labels.xAxisLabels.font.fontSize.value;
 
         this.margin.top = Math.max(RadarChart.DefaultMargin.top, labelsFontSize);
         this.margin.left = Math.max(RadarChart.DefaultMargin.left, labelsFontSize);
@@ -602,23 +592,27 @@ export class RadarChart implements IVisual {
             height: this.viewport.height / RadarChart.ViewportFactor
         };
 
+        const chartScale = d3ScaleLinear()
+            .domain([xAxisLabelsSettings.MinLineLength, xAxisLabelsSettings.MaxLineLength])
+            .range([RadarChart.ScaleFactorMax, RadarChart.ScaleFactorMin]);
+
+        this.scale = this.formattingSettings.labels.xAxisLabels.show.value 
+            ? chartScale(this.formattingSettings.labels.xAxisLabels.lineLength.value)
+            : RadarChart.ScaleFactorMax;
+
         this.angle = RadarChart.Radians / categories.length;
-        this.radius = RadarChart.SegmentFactor * RadarChart.Scale * Math.min(width, height) / 2;
+        this.radius = RadarChart.SegmentFactor * this.scale * Math.min(width, height) / 2;
 
         this.drawCircularSegments(categories);
         this.drawAxes(categories);
 
         this.createAxesLabels();
-        this.drawChart(series, RadarChart.AnimationDuration);
+        this.createYAxesLabels();
+        this.drawChart(series, RadarChart.AnimationDuration, this.formattingSettings);
 
-        this.subSelectionHelper.setFormatMode(options.formatMode);
-        const shouldUpdateSubSelection = options.type & (powerbi.VisualUpdateType.Data
-            | powerbi.VisualUpdateType.Resize
-            | powerbi.VisualUpdateType.FormattingSubSelectionChange);
-        if (this.formatMode && shouldUpdateSubSelection) {
-            this.subSelectionHelper.updateOutlinesFromSubSelections(options.subSelections, true);
-        }
-
+        this.bindBehaviorToVisual();
+        
+        this.applyOnObjectFormatting(options.formatMode, options.type, options.subSelections);
         this.events.renderingFinished(options);
     }
 
@@ -634,40 +628,37 @@ export class RadarChart implements IVisual {
     }
 
     public getFormattingModel(): powerbi.visuals.FormattingModel {
+        this.formattingSettings.setVisibilityOfColorSlices(this.colorHelper);
         return this.formattingSettingsService.buildFormattingModel(this.formattingSettings);
     }
 
-    public selectionIdCallback(e: Element): powerbi.visuals.ISelectionId {
-        const elementType: string = d3Select(e).attr(SubSelectableObjectNameAttribute);
+    private applyOnObjectFormatting(isFormatMode: boolean, updateType: VisualUpdateType, subSelections?: CustomVisualSubSelection[]): void{
+        this.visualOnObjectFormatting.setFormatMode(isFormatMode);
 
-        switch (elementType) {
-            case RadarChartObjectNames.DataPoint: {
-                const datum = d3Select<Element, RadarChartSeries>(e).datum();
-                return datum.identity;
-            }
-            default:
-                return undefined;
+        const shouldUpdateSubSelection = updateType & (powerbi.VisualUpdateType.Data
+            | powerbi.VisualUpdateType.Resize
+            | powerbi.VisualUpdateType.FormattingSubSelectionChange);
+
+        if (isFormatMode && shouldUpdateSubSelection) {
+            this.visualOnObjectFormatting.updateOutlinesFromSubSelections(subSelections, true);
         }
     }
 
-    public customOutlineCallback(subSelections: CustomVisualSubSelection): powerbi.visuals.SubSelectionRegionOutlineFragment[] {
-        const elementType: string = subSelections.customVisualObjects[0].objectName;
-        switch (elementType) {
-            case RadarChartObjectNames.DataPoint: {
-                const subSelectionIdentity: powerbi.visuals.ISelectionId = subSelections.customVisualObjects[0].selectionId;
-                const selectedSeries: RadarChartSeries = this.radarChartData.series.find((series => series.identity.equals(subSelectionIdentity)));
-                const result: powerbi.visuals.SubSelectionRegionOutlineFragment[] = [{
-                    id: subSelectionIdentity.getKey(),
-                    outline: {
-                        type: powerbi.visuals.SubSelectionOutlineType.Polygon,
-                        points: selectedSeries?.dataPoints ? this.calculatePoint(selectedSeries?.dataPoints) : []
-                    }
-                }]
-                return result;
-            }
-            default:
-                return undefined;
+    public getCustomOutlines(selectionId: ISelectionId): SubSelectionRegionOutlineFragment[] {
+        const selectedSeries: RadarChartSeries = this.radarChartData.series.find((series => series.identity.equals(selectionId)));
+        if (!selectedSeries) {
+            return [];
         }
+
+        const result: SubSelectionRegionOutlineFragment[] = [{
+            id: selectionId.getKey(),
+            outline: {
+                type: SubSelectionOutlineType.Polygon,
+                points: selectedSeries?.dataPoints ? this.calculatePoint(selectedSeries?.dataPoints) : []
+            }
+        }];
+
+        return result;
     }
 
     private calculatePoint(dataPoints: RadarChartDatapoint[]): IPoint[] {
@@ -704,262 +695,6 @@ export class RadarChart implements IVisual {
         });
 
         return points;
-    }
-
-    private getSubSelectionStyles(subSelections: CustomVisualSubSelection[]): SubSelectionStyles | undefined {
-        const visualObject = subSelections[0]?.customVisualObjects[0];
-        if (visualObject) {
-            switch (visualObject.objectName) {
-                case RadarChartObjectNames.Legend:
-                    return this.getLegendStyles();
-                case RadarChartObjectNames.Labels:
-                    return this.getLabelsStyles();
-                case RadarChartObjectNames.DataPoint:
-                    return this.getDataPointStyles(subSelections);
-            }
-        }
-    }
-    private getSubSelectionShortcuts(subSelections: CustomVisualSubSelection[]): VisualSubSelectionShortcuts | undefined {
-        const visualObject = subSelections[0]?.customVisualObjects[0];
-        if (visualObject) {
-            switch (visualObject.objectName) {
-                case RadarChartObjectNames.Legend:
-                    return this.getLegendShortcuts();
-                case RadarChartObjectNames.LegendTitle:
-                    return this.getLegendTitleShortcuts();
-                case RadarChartObjectNames.Labels:
-                    return this.getLabelsShortcuts();
-                case RadarChartObjectNames.DataPoint:
-                    return this.getDataPointShortcuts(subSelections);
-            }
-        }
-    }
-    private getSubSelectables?(filter?: SubSelectionStylesType): CustomVisualSubSelection[] | undefined {
-        return this.subSelectionHelper.getAllSubSelectables(filter);
-    }
-
-    private getLegendTitleShortcuts(): VisualSubSelectionShortcuts {
-        return [
-            {
-                type: VisualShortcutType.Reset,
-                relatedResetFormattingIds: [
-                    legendReferences.showTitle,
-                    legendReferences.titleText
-                ]
-            },
-            {
-                type: VisualShortcutType.Toggle,
-                ...legendReferences.showTitle,
-                disabledLabel: this.localizationManager.getDisplayName("Visual_OnObject_DeleteTitle")
-            },
-            {
-                type: VisualShortcutType.Divider,
-            },
-            {
-                type: VisualShortcutType.Navigate,
-                destinationInfo: { cardUid: legendReferences.cardUid, groupUid: "legendTitleGroup-group" },
-                label: this.localizationManager.getDisplayName("Visual_OnObject_FormatTitle")
-            }
-        ];
-    }
-    private getLegendShortcuts(): VisualSubSelectionShortcuts {
-        return [
-            {
-                type: VisualShortcutType.Reset,
-                relatedResetFormattingIds: [
-                    legendReferences.bold,
-                    legendReferences.fontFamily,
-                    legendReferences.fontSize,
-                    legendReferences.italic,
-                    legendReferences.underline,
-                    legendReferences.color,
-                    legendReferences.showTitle,
-                    legendReferences.titleText
-                ]
-            },
-            {
-                type: VisualShortcutType.Picker,
-                ...legendReferences.position,
-                label: this.localizationManager.getDisplayName("Visual_Position")
-            },
-            {
-                type: VisualShortcutType.Toggle,
-                ...legendReferences.show,
-                disabledLabel: this.localizationManager.getDisplayName("Visual_OnObject_DeleteLegend")
-            },
-            {
-                type: VisualShortcutType.Toggle,
-                ...legendReferences.showTitle,
-                enabledLabel: this.localizationManager.getDisplayName("Visual_OnObject_AddTitle")
-            },
-            {
-                type: VisualShortcutType.Divider,
-            },
-            {
-                type: VisualShortcutType.Navigate,
-                destinationInfo: { cardUid: legendReferences.cardUid, groupUid: legendReferences.groupUid },
-                label: this.localizationManager.getDisplayName("Visual_OnObject_FormatLegend")
-            }
-        ];
-    }
-    private getLegendStyles(): SubSelectionStyles {
-        return {
-            type: SubSelectionStylesType.Text,
-            fontFamily: {
-                reference: {
-                    ...legendReferences.fontFamily
-                },
-                label: legendReferences.fontFamily.propertyName
-            },
-            bold: {
-                reference: {
-                    ...legendReferences.bold
-                },
-                label: legendReferences.bold.propertyName
-            },
-            italic: {
-                reference: {
-                    ...legendReferences.italic
-                },
-                label: legendReferences.italic.propertyName
-            },
-            underline: {
-                reference: {
-                    ...legendReferences.underline
-                },
-                label: legendReferences.underline.propertyName
-            },
-            fontSize: {
-                reference: {
-                    ...legendReferences.fontSize
-                },
-                label: legendReferences.fontSize.propertyName
-            },
-            fontColor: {
-                reference: {
-                    ...legendReferences.color
-                },
-                label: legendReferences.color.propertyName
-            }
-        };
-    }
-
-    private getLabelsShortcuts(): VisualSubSelectionShortcuts {
-        return [
-            {
-                type: VisualShortcutType.Reset,
-                relatedResetFormattingIds: [
-                    labelsReferences.bold,
-                    labelsReferences.fontFamily,
-                    labelsReferences.fontSize,
-                    labelsReferences.italic,
-                    labelsReferences.underline,
-                    labelsReferences.color
-                ]
-            },
-            {
-                type: VisualShortcutType.Toggle,
-                ...labelsReferences.show,
-                disabledLabel: this.localizationManager.getDisplayName("Visual_OnObject_DeleteLabels"),
-                enabledLabel: this.localizationManager.getDisplayName("Visual_OnObject_AddLabels")
-            },
-            {
-                type: VisualShortcutType.Divider,
-            },
-            {
-                type: VisualShortcutType.Navigate,
-                destinationInfo: { cardUid: labelsReferences.cardUid },
-                label: this.localizationManager.getDisplayName("Visual_OnObject_FormatLabels")
-            }
-        ];
-    }
-    private getLabelsStyles(): SubSelectionStyles {
-        return {
-            type: SubSelectionStylesType.Text,
-            fontFamily: {
-                reference: {
-                    ...labelsReferences.fontFamily
-                },
-                label: labelsReferences.fontFamily.propertyName
-            },
-            bold: {
-                reference: {
-                    ...labelsReferences.bold
-                },
-                label: labelsReferences.bold.propertyName
-            },
-            italic: {
-                reference: {
-                    ...labelsReferences.italic
-                },
-                label: labelsReferences.italic.propertyName
-            },
-            underline: {
-                reference: {
-                    ...labelsReferences.underline
-                },
-                label: labelsReferences.underline.propertyName
-            },
-            fontSize: {
-                reference: {
-                    ...labelsReferences.fontSize
-                },
-                label: labelsReferences.fontSize.propertyName
-            },
-            fontColor: {
-                reference: {
-                    ...labelsReferences.color
-                },
-                label: labelsReferences.color.propertyName
-            }
-        };
-    }
-
-    private getDataPointShortcuts(subSelections: CustomVisualSubSelection[]): VisualSubSelectionShortcuts {
-        const selector = subSelections[0].customVisualObjects[0].selectionId?.getSelector();
-        return [
-            {
-                type: VisualShortcutType.Reset,
-                relatedResetFormattingIds: [{
-                    ...dataPointReferences.fill,
-                    selector
-                },
-                displayReferences.axisBeginning,
-                linesReferences.show],
-            },
-            {
-                type: VisualShortcutType.Toggle,
-                ...linesReferences.show,
-                disabledLabel: this.localizationManager.getDisplayName("Visual_OnObject_DrawPolygons"),
-                enabledLabel: this.localizationManager.getDisplayName("Visual_DrawLines")
-            },
-            {
-                type: VisualShortcutType.Picker,
-                ...displayReferences.axisBeginning,
-                label: this.localizationManager.getDisplayName("Visual_AxisStartPosition")
-            },
-            {
-                type: VisualShortcutType.Divider,
-            },
-            {
-                type: VisualShortcutType.Navigate,
-                destinationInfo: { cardUid: dataPointReferences.cardUid },
-                label: this.localizationManager.getDisplayName("Visual_OnObject_FormatColors")
-            }
-        ];
-    }
-    private getDataPointStyles(subSelections: CustomVisualSubSelection[]): SubSelectionStyles {
-        const selector = subSelections[0].customVisualObjects[0].selectionId?.getSelector();
-        return {
-            type: SubSelectionStylesType.Shape,
-            fill: {
-                reference: {
-                    ...dataPointReferences.fill,
-                    selector
-                },
-                label: this.localizationManager.getDisplayName("Visual_Fill")
-            },
-        };
     }
 
     private clear(): void {
@@ -1111,7 +846,7 @@ export class RadarChart implements IVisual {
 
         const properties: TextProperties = {
             fontFamily: RadarChart.AxesLabelsFontFamily,
-            fontSize: PixelConverter.fromPoint(labelSettings.font.fontSize.value),
+            fontSize: PixelConverter.fromPoint(labelSettings.xAxisLabels.font.fontSize.value),
             text: this.radarChartData.labels.formatter.format(current.text)
         };
 
@@ -1201,6 +936,95 @@ export class RadarChart implements IVisual {
         }
     }
 
+    private createYAxesLabels(): void {
+        if (!this.radarChartData
+            || !this.radarChartData.series
+            || !this.radarChartData.series?.[0]
+            || !this.radarChartData.series[0]?.dataPoints) {
+            return;
+        }
+
+        const angle: number = this.angle,
+            dataPoints: RadarChartDatapoint[] = this.getAllDataPointsList(this.radarChartData.series),
+            yDomain: d3LinearScale<number, number> = this.calculateChartDomain(this.radarChartData.series);
+        
+        const axisBeginning: number = +this.formattingSettings.display.axisBeginning.value.value;
+
+        for (let i: number = 0; i < dataPoints.length; i++) {
+            const dataPoint: RadarChartDatapoint = dataPoints[i],
+                yLabel: RadarChartLabel = dataPoint.label,
+                angleInRadian: number = yLabel.index * angle,
+                angleInDegree: number = Math.round(angleInRadian * RadarChart.Angle180Degree / Math.PI);
+
+            yLabel.angleInDegree = angleInDegree;
+            yLabel.textAnchor = (angleInDegree === RadarChart.Angle90Degree) || (angleInDegree === RadarChart.Angle270Degree)
+                ? RadarChart.TextAnchorMiddle
+                : (yLabel.index * angle) < Math.PI
+                    ? RadarChart.TextAnchorStart
+                    : RadarChart.TextAnchorEnd;
+
+            let shiftX: number = 0,
+                shiftY: number = 0;
+            
+            switch (yLabel.textAnchor) {
+                case RadarChart.TextAnchorStart:
+                    shiftX = +RadarChart.YLabelPositionXOffset
+                    break;
+                case RadarChart.TextAnchorMiddle:
+                    shiftY = angleInDegree === RadarChart.Angle90Degree ? +RadarChart.YLabelPositionYOffset : -RadarChart.YLabelPositionYOffset;
+                    break;
+                case RadarChart.TextAnchorEnd:
+                    shiftX = -RadarChart.YLabelPositionXOffset;
+                    break;
+            } 
+
+            yLabel.x = Math.round(yDomain(dataPoint.y) * Math.sin(dataPoint.x * angle) + shiftX);
+            yLabel.y = Math.round(axisBeginning * yDomain(dataPoint.y) * Math.cos(dataPoint.x * angle) + shiftY);
+            yLabel.color = dataPoint.color; 
+        }
+        this.hideOverlappingYLabels();
+    }
+
+    private hideOverlappingYLabels(): void {
+        const labelPoints: RadarChartLabel[] = this.getAllDataPointsList(this.radarChartData.series).map((point: RadarChartDatapoint) => point.label);
+        const length: number = this.radarChartData.series[0].dataPoints.length;
+        const labelSettings = this.formattingSettings.labels;
+
+        for (let i: number = 0; i < length; i++){
+            const categoryIndex: number = labelPoints[i].index;
+            const labelsWithSameCategory: RadarChartLabel[] = labelPoints.filter((labelPoint: RadarChartLabel) => labelPoint.index === categoryIndex);
+
+            const allXEqual = labelsWithSameCategory.every(point => point.x === labelsWithSameCategory[0].x);
+            const allYEqual = labelsWithSameCategory.every(point => point.y === labelsWithSameCategory[0].y);
+
+            labelsWithSameCategory.sort((a: RadarChartLabel, b: RadarChartLabel) => {
+                if (allXEqual) return a.y - b.y;
+                if (allYEqual) return a.x - b.x;
+                return a.x - b.x || a.y - b.y;
+            });
+
+            let currentLabel: RadarChartLabel = labelsWithSameCategory[0];
+            currentLabel.hide = false;
+            
+            const properties: TextProperties = {
+                fontFamily: labelSettings.yAxisLabels.font.fontFamily.value,
+                fontSize: PixelConverter.fromPoint(labelSettings.yAxisLabels.font.fontSize.value),
+                text: currentLabel.text
+            };
+            const currentLabelHeight: number = textMeasurementService.measureSvgTextHeight(properties);
+            const currentLabelWidth: number = textMeasurementService.measureSvgTextWidth(properties);
+
+            for (let j: number = 1; j < labelsWithSameCategory.length; j++){
+                const label: RadarChartLabel = labelsWithSameCategory[j];
+                const overlapX: boolean = Math.abs(currentLabel.x - label.x) < currentLabelWidth;
+                const overlapY: boolean = Math.abs(currentLabel.y - label.y) < currentLabelHeight;
+                const shouldHide: boolean = (currentLabel.y === label.y) ? overlapX : overlapY;
+                label.hide = shouldHide;
+                currentLabel = shouldHide ? currentLabel : label;                
+            }
+        }
+    }
+
     private createAxesLabels(): void {
         if (!this.radarChartData
             || !this.radarChartData.labels
@@ -1210,7 +1034,8 @@ export class RadarChart implements IVisual {
 
         const angle: number = this.angle,
             radius: number = this.radius,
-            labelPoints: RadarChartLabel[] = this.radarChartData.labels.labelPoints;
+            labelPoints: RadarChartLabel[] = this.radarChartData.labels.labelPoints,
+            lineLength: number = this.formattingSettings.labels.xAxisLabels.lineLength.value;
 
         const axisBeginning: number = +this.formattingSettings.display.axisBeginning.value.value;
 
@@ -1220,9 +1045,12 @@ export class RadarChart implements IVisual {
                 angleInDegree: number = angleInRadian * RadarChart.Angle180Degree / Math.PI;
 
             label.angleInDegree = angleInDegree;
+            const scaleLineLength = d3ScaleLinear()
+                .domain([xAxisLabelsSettings.MinLineLength, xAxisLabelsSettings.MaxLineLength])
+                .range([RadarChart.LabelLinkMultiplierFactor, 1]);
 
-            label.x = RadarChart.LabelPositionFactor * radius * Math.sin(angleInRadian);
-            label.y = axisBeginning * RadarChart.LabelPositionFactor * radius * Math.cos(angleInRadian);
+            label.x = RadarChart.LabelPositionFactor * radius * Math.sin(angleInRadian) * scaleLineLength(lineLength);
+            label.y = axisBeginning * RadarChart.LabelPositionFactor * radius * Math.cos(angleInRadian) * scaleLineLength(lineLength);
 
             label.xLinkBegin = radius * RadarChart.LabelLinkBeginPositionFactor * Math.sin(angleInRadian);
             label.yLinkBegin = axisBeginning * radius * RadarChart.LabelLinkBeginPositionFactor * Math.cos(angleInRadian);
@@ -1245,7 +1073,7 @@ export class RadarChart implements IVisual {
     }
 
     private drawAxesLabels(values: RadarChartLabel[]): void {
-        const labelSettings: LabelsSettingsCard = this.formattingSettings.labels;
+        const labelSettings: xAxisLabelsSettings = this.formattingSettings.labels.xAxisLabels;
 
         const selectionLabelText: Selection<RadarChartLabel> = this.mainGroupElement
             .select(RadarChart.AxisSelector.selectorName)
@@ -1287,8 +1115,8 @@ export class RadarChart implements IVisual {
             .style("text-decoration", () => labelSettings.font.underline.value ? "underline" : "none")
             .style("text-anchor", (label: RadarChartLabel) => label.textAnchor)
             .style("fill", () => labelSettings.color.value.value)
-            .classed(HtmlSubSelectableClass, this.formatMode && this.formattingSettings.labels.show.value)
-            .attr(SubSelectableObjectNameAttribute, RadarChartObjectNames.Labels)
+            .classed(HtmlSubSelectableClass, this.formatMode && labelSettings.show.value)
+            .attr(SubSelectableObjectNameAttribute, RadarChartObjectNames.LabelsX)
             .attr(SubSelectableDisplayNameAttribute, "Data Labels");
 
         const selectionLongLineLableLink: Selection<RadarChartLabel> = this.mainGroupElement
@@ -1337,12 +1165,11 @@ export class RadarChart implements IVisual {
         this.changeAxesLineColorInHighMode([labelsShortLineLinkSelection, labelsLongLineLinkSelection]);
     }
 
-    // eslint-disable-next-line max-lines-per-function
-    private drawChart(series: RadarChartSeries[], duration: number): void {
+    private drawChart(series: RadarChartSeries[], duration: number, settings: RadarChartSettingsModel): void {
         const angle: number = this.angle;
         const layers: RadarChartDatapoint[][] = this.getDataPoints(series);
         const yDomain: d3LinearScale<number, number> = this.calculateChartDomain(series);
-        const axisBeginning: number = +this.formattingSettings.display.axisBeginning.value.value;
+        const axisBeginning: number = +settings.display.axisBeginning.value.value;
         const calculatePoints = (points) => {
             return points.map((value) => {
                 if (value.showPoint) {
@@ -1412,14 +1239,14 @@ export class RadarChart implements IVisual {
             .attr("points", calculatePoints)
             .attr("points-count", (dataPoints: RadarChartDatapoint[]) => dataPoints.length);
 
-        if (this.formattingSettings.line.show.value ||
+        if (settings.line.show.value ||
             polygonSelection.attr("points-count") === RadarChart.PoligonBecomesLinePointsCount.toString()
         ) {
             polygonSelection
                 .style("fill", "none")
                 .style("stroke", (dataPoints: RadarChartDatapoint[]) =>
                     dataPoints.length ? this.colorHelper.getHighContrastColor("foreground", dataPoints[0].color) : null)
-                .style("stroke-width", this.formattingSettings.line.lineWidth.value);
+                .style("stroke-width", settings.line.lineWidth.value);
         } else {
             polygonSelection
                 .style("fill", (dataPoints: RadarChartDatapoint[]) => dataPoints.length ? this.colorHelper.getHighContrastColor("foreground", dataPoints[0].color) : null)
@@ -1441,11 +1268,8 @@ export class RadarChart implements IVisual {
             .attr("role", "listbox")
             .merge(nodeSelection);
 
-        const hasHighlights: boolean = (series.length > 0) && series[0].hasHighlights,
-            hasSelection: boolean = this.interactivityService && this.interactivityService.hasSelection();
-
-        let dotsSelection: Selection<RadarChartDatapoint> = nodeSelection
-            .selectAll(RadarChart.ChartDotSelector.selectorName)
+        const dotsSelection: Selection<RadarChartDatapoint> = nodeSelection
+            .selectAll(RadarChart.DotGroupSelector.selectorName)
             .data((dataPoints: RadarChartDatapoint[]) => {
                 return dataPoints.filter(d => d.y != null && d.showPoint);
             });
@@ -1454,59 +1278,83 @@ export class RadarChart implements IVisual {
             .exit()
             .remove();
 
-        dotsSelection = dotsSelection
+        const dotsEnterSelection = dotsSelection
             .enter()
-            .append("svg:circle")
-            .classed(RadarChart.ChartDotSelector.className, true)
-            .merge(dotsSelection).attr("r", RadarChart.DotRadius)
+            .append("g");
+
+        dotsEnterSelection
+            .append("circle")
+            .classed(RadarChart.ChartDotSelector.className, true);
+
+        dotsEnterSelection
+            .append("text")
+            .classed(RadarChart.YAxisLabelSelector.className, true);
+
+        const dotGroupSelectionMerged = dotsEnterSelection
+            .merge(dotsSelection)
+            .classed(RadarChart.DotGroupSelector.className, true);
+
+        //render circles
+        dotGroupSelectionMerged
+            .select(RadarChart.ChartDotSelector.selectorName)
+            .attr("r", RadarChart.DotRadius)
             .attr("cx", (dataPoint: RadarChartDatapoint) => yDomain(dataPoint.y) * Math.sin(dataPoint.x * angle))
             .attr("cy", (dataPoint: RadarChartDatapoint) => axisBeginning * yDomain(dataPoint.y) * Math.cos(dataPoint.x * angle))
             .style("fill", (dataPoint: RadarChartDatapoint) => this.colorHelper.getHighContrastColor("foreground", dataPoint.color))
             .style("stroke", (dataPoint: RadarChartDatapoint) => this.colorHelper.getHighContrastColor("foreground", dataPoint.color))
-            .style("opacity", (dataPoint: RadarChartDatapoint) => {
-                return RadarChartUtils.getFillOpacity(
-                    dataPoint.selected,
-                    dataPoint.highlight,
-                    !dataPoint.highlight && hasSelection,
-                    !dataPoint.selected && hasHighlights);
-            })
             .attr("tabindex", 0)
             .attr("role", "option")
             .attr("aria-selected", "false")
             .attr("aria-label", (dataPoint: RadarChartDatapoint) => this.getDataPointAriaLabel(dataPoint.tooltipInfo));
-        
-        // remove attributes for keyboard navigation which are irrelevant for format mode.
-        if (this.formatMode){
-            dotsSelection
-                .attr("tabindex", null)
-                .attr("role", null)
-                .attr("aria-selected", null)
-                .attr("aria-label", null);
-        }
 
+        //render labels
+        const labelSettings = settings.labels;
+        
+        dotGroupSelectionMerged
+            .select(RadarChart.YAxisLabelSelector.selectorName)
+            .attr("dy", `${RadarChart.LabelYOffset}em`)
+            .attr("transform", translate(RadarChart.LabelXOffset, -RadarChart.LabelYOffset * labelSettings.yAxisLabels.font.fontSize.value))
+            .attr("x", (dataPoint: RadarChartDatapoint) => dataPoint.label.x)
+            .attr("y", (dataPoint: RadarChartDatapoint) => dataPoint.label.y)
+            .style("fill", (dataPoint: RadarChartDatapoint) => this.colorHelper.getHighContrastColor("foreground", (labelSettings.yAxisLabels.useCustomColor.value ? labelSettings.yAxisLabels.color.value.value : dataPoint.label.color)))
+            .style("text-anchor", (dataPoint: RadarChartDatapoint) => dataPoint.label.textAnchor)
+            .style("font-size", PixelConverter.fromPoint(labelSettings.yAxisLabels.font.fontSize.value))
+            .style("font-family", labelSettings.yAxisLabels.font.fontFamily.value)
+            .style("font-weight", () => labelSettings.yAxisLabels.font.bold.value ? "bold" : "normal")
+            .style("font-style", () => labelSettings.yAxisLabels.font.italic.value ? "italic" : "normal")
+            .style("text-decoration", () => labelSettings.yAxisLabels.font.underline.value ? "underline" : "none")
+            .style("visibility", (dataPoint: RadarChartDatapoint) => {
+                const showYLabels: boolean = labelSettings.yAxisLabels.show.value;
+                const showOverlapping: boolean = labelSettings.yAxisLabels.showOverlapping.value;
+                const shouldBeVisible: boolean = dataPoint.label.text != null && showYLabels && (showOverlapping || !dataPoint.label.hide);
+                return shouldBeVisible ? "visible" : "hidden";
+            })
+            .text((dataPoint: RadarChartDatapoint)=> dataPoint.label.text)
+            .classed(HtmlSubSelectableClass, this.formatMode && labelSettings.yAxisLabels.show.value)
+            .attr(SubSelectableObjectNameAttribute, RadarChartObjectNames.LabelsY)
+            .attr(SubSelectableDisplayNameAttribute, "Data Labels");
+
+        this.dotsGroupSelection = dotGroupSelectionMerged;
+    
         this.tooltipServiceWrapper.addTooltip(
-            dotsSelection,
+            this.dotsGroupSelection,
             (eventArgs: RadarChartDatapoint) => {
                 return eventArgs.tooltipInfo;
             },
             null,
             true);
+    }
 
-        if (this.interactivityService) {
-            // Register interactivity
-            const dataPointsToBind: RadarChartDatapoint[] = this.getAllDataPointsList(series);
-            const behaviorOptions: RadarChartBehaviorOptions = {
-                selection: dotsSelection,
-                clearCatcher: this.svg,
-                legend: this.legendItems,
-                hasHighlights: hasHighlights,
-                behavior: this.behavior,
-                dataPoints: dataPointsToBind,
-                formatMode: this.formatMode
-            };
+    private bindBehaviorToVisual(): void {
+        const behaviorOptions: RadarChartBehaviorOptions = {
+            selection: this.dotsGroupSelection,
+            clearCatcher: this.svg,
+            legend: this.legendElement,
+            formatMode: this.formatMode,
+        };
 
-            this.interactivityService.bind(behaviorOptions);
-        }
+        this.behavior.bindEvents(behaviorOptions);
+        this.behavior.renderSelection();
     }
 
     private getDataPointAriaLabel(tooltipInfo: VisualTooltipDataItem[]): string {
@@ -1573,12 +1421,7 @@ export class RadarChart implements IVisual {
             .classed(HtmlSubSelectableClass, this.formatMode && this.formattingSettings.legend.show.value && this.formattingSettings.legend.title.showTitle.value)
             .attr(SubSelectableObjectNameAttribute, RadarChartObjectNames.LegendTitle)
             .attr(SubSelectableDisplayNameAttribute, "Title")
-            .attr(SubSelectableDirectEditAttr, this.visualTitleEditSubSelection);
-        
-        this.legendElement.selectAll("text")
-            .style("font-weight",  () => this.formattingSettings.legend.text.font.bold.value ? "bold" : "normal")
-            .style("font-style",  () => this.formattingSettings.legend.text.font.italic.value ? "italic" : "normal")
-            .style("text-decoration", () => this.formattingSettings.legend.text.font.underline.value ? "underline" : "none");
+            .attr(SubSelectableDirectEditAttr, visualTitleEditSubSelection);
     }
 
     private getDataPoints(seriesList: RadarChartSeries[]): RadarChartDatapoint[][] {
@@ -1642,7 +1485,7 @@ export class RadarChart implements IVisual {
         }
 
         settings.dataPoint.fill.value.value = colorHelper.getHighContrastColor("foreground", settings.dataPoint.fill.value.value);
-        settings.labels.color.value.value = colorHelper.getHighContrastColor("foreground", settings.labels.color.value.value);
+        settings.labels.xAxisLabels.color.value.value = colorHelper.getHighContrastColor("foreground", settings.labels.xAxisLabels.color.value.value);
         settings.legend.text.labelColor.value.value = colorHelper.getHighContrastColor("foreground", settings.legend.text.labelColor.value.value);
 
         return settings;
